@@ -4,8 +4,8 @@
 //  한 번의 실행은 하나의 traceId 를 갖고, 모든 줄에 그 값이 붙는다.
 //  오류는 domain·code·msg 를 반드시 함께 남긴다.
 //
-//  파일은 앱 내부 Documents/DiagLog/ 아래에 쌓인다.
-//  (/var/mobile/Media 아래는 애플TV에서 앱이 쓸 수 없다)
+//  파일은 앱 내부 Library/Caches/Diag/ 아래에 쌓인다.
+//  (Documents 와 /var/mobile/Media 아래는 애플TV에서 앱이 쓸 수 없다)
 
 #import <Foundation/Foundation.h>
 

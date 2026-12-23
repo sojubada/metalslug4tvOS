@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
+#import <GameController/GCEventViewController.h>
 
-@interface GameViewController : UIViewController
+@interface GameViewController : GCEventViewController
 - (void)saveGamePreferences;
 - (void)handleMemoryWarning;
 @end

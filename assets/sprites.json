@@ -9,7 +9,7 @@
   "Map/BG_Mid": {
     "atlas": "assets/Map/BG_Mid.png",
     "frames": 6,
-    "cell_w": 64,
+    "cell_w": 90,
     "cell_h": 128,
     "source": "bg_mid_props.png"
   },
@@ -58,35 +58,35 @@
   "Character/Enemy/Soldier/Soldier_Death": {
     "atlas": "assets/Character/Enemy/Soldier/Soldier_Death.png",
     "frames": 4,
-    "cell_w": 97,
+    "cell_w": 144,
     "cell_h": 128,
     "source": "enemy_soldier_death.png"
   },
   "Character/Enemy/Soldier/Soldier_Run": {
     "atlas": "assets/Character/Enemy/Soldier/Soldier_Run.png",
     "frames": 4,
-    "cell_w": 88,
+    "cell_w": 102,
     "cell_h": 128,
     "source": "enemy_soldier_run.png"
   },
   "WeaponSFX/Explosion": {
     "atlas": "assets/WeaponSFX/Explosion.png",
     "frames": 6,
-    "cell_w": 56,
+    "cell_w": 121,
     "cell_h": 128,
     "source": "explosion.png"
   },
   "Character/Enemy/Soldier/Grenadier": {
     "atlas": "assets/Character/Enemy/Soldier/Grenadier.png",
     "frames": 3,
-    "cell_w": 126,
+    "cell_w": 178,
     "cell_h": 128,
     "source": "grenadier.png"
   },
   "Map/Ground_Tile": {
     "atlas": "assets/Map/Ground_Tile.png",
     "frames": 1,
-    "cell_w": 627,
+    "cell_w": 944,
     "cell_h": 128,
     "source": "ground_tile.png"
   },
@@ -114,7 +114,7 @@
   "WeaponSFX/Impact": {
     "atlas": "assets/WeaponSFX/Impact.png",
     "frames": 4,
-    "cell_w": 107,
+    "cell_w": 132,
     "cell_h": 128,
     "source": "impact.png"
   },
@@ -128,7 +128,7 @@
   "WeaponSFX/Muzzle": {
     "atlas": "assets/WeaponSFX/Muzzle.png",
     "frames": 3,
-    "cell_w": 103,
+    "cell_w": 136,
     "cell_h": 128,
     "source": "muzzle.png"
   },
@@ -142,42 +142,42 @@
   "Character/Player/Fire": {
     "atlas": "assets/Character/Player/Fire.png",
     "frames": 4,
-    "cell_w": 78,
+    "cell_w": 122,
     "cell_h": 128,
     "source": "player_fire.png"
   },
   "Character/Player/Hit": {
     "atlas": "assets/Character/Player/Hit.png",
     "frames": 4,
-    "cell_w": 90,
+    "cell_w": 124,
     "cell_h": 128,
     "source": "player_hit.png"
   },
   "Character/Player/Jump": {
     "atlas": "assets/Character/Player/Jump.png",
     "frames": 3,
-    "cell_w": 96,
+    "cell_w": 116,
     "cell_h": 128,
     "source": "player_jump.png"
   },
   "Character/Player/Run": {
     "atlas": "assets/Character/Player/Run.png",
     "frames": 6,
-    "cell_w": 83,
+    "cell_w": 104,
     "cell_h": 128,
     "source": "player_run.png"
   },
   "Vehicle/Player/Slug": {
     "atlas": "assets/Vehicle/Player/Slug.png",
     "frames": 1,
-    "cell_w": 182,
+    "cell_w": 216,
     "cell_h": 128,
     "source": "slug.png"
   },
   "WeaponSFX/Smoke": {
     "atlas": "assets/WeaponSFX/Smoke.png",
     "frames": 5,
-    "cell_w": 103,
+    "cell_w": 132,
     "cell_h": 128,
     "source": "smoke.png"
   },

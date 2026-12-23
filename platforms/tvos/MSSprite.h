@@ -1,13 +1,14 @@
 //  MSSprite — 스프라이트 아틀라스 적재와 그리기
 //
 //  assets/ 에 들어 있는 아틀라스(프레임을 가로로 이어 붙인 PNG)를 한 번만
-//  읽어 두고, 프레임 번호로 잘라 그린다. 도트가 뭉개지지 않도록 확대는
-//  니어리스트로 한다.
+//  읽어 둔다. 그리는 쪽은 한 장을 올려 두고 프레임 칸만 바꿔 보여 준다.
 
 #import <UIKit/UIKit.h>
 
 @interface MSSpriteSheet : NSObject
 @property (nonatomic, readonly) CGImageRef image;
+/// 피격 섬광용. 같은 모양을 흰색으로 채운 그림. 처음 쓸 때 한 번 만든다.
+@property (nonatomic, readonly) CGImageRef flashImage;
 @property (nonatomic, readonly) NSInteger frameCount;
 @property (nonatomic, readonly) CGFloat frameWidth;
 @property (nonatomic, readonly) CGFloat frameHeight;
@@ -27,8 +28,3 @@
 - (void)preloadAndAudit;
 
 @end
-
-/// 프레임 하나를 사각형에 맞춰 그린다. flipX 면 좌우를 뒤집는다.
-/// tint 가 nil 이 아니면 그 색으로 덮어 그린다 (피격 섬광용).
-void MSDrawSpriteFrame(CGContextRef ctx, MSSpriteSheet *sheet, NSInteger frame,
-                       CGRect dest, BOOL flipX, UIColor *tint, CGFloat alpha);

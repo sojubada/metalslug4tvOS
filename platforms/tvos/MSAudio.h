@@ -16,4 +16,7 @@
 /// 코어가 이번 틱에 세워 둔 이벤트 비트를 받아 소리를 낸다.
 - (void)playEvents:(uint32_t)events enabled:(BOOL)enabled;
 
+/// 배경 음악을 바꾼다. 같은 곡이면 그대로 두고, nil 이면 멈춘다(이어서 틀 수 있다).
+- (void)setMusic:(NSString *)name;
+
 @end

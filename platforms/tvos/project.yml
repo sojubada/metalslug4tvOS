@@ -2,12 +2,12 @@ name: MetalSlugOriginal
 options:
   bundleIdPrefix: com.tvos166
   deploymentTarget:
-    tvOS: "16.6"
+    tvOS: "16.0"
 targets:
   MetalSlugOriginal:
     type: application
     platform: tvOS
-    deploymentTarget: "16.6"
+    deploymentTarget: "16.0"
     sources:
       - path: .
         excludes:

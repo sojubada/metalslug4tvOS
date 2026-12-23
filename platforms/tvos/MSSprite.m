@@ -9,10 +9,31 @@
 @property (nonatomic, assign) BOOL valid;
 @end
 
-@implementation MSSpriteSheet
+@implementation MSSpriteSheet {
+    CGImageRef _flash;
+}
+
+- (CGImageRef)flashImage {
+    if (!_flash && _image) {
+        size_t w = CGImageGetWidth(_image), h = CGImageGetHeight(_image);
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, 0, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+        CGColorSpaceRelease(cs);
+        if (!ctx) return NULL;
+        CGRect r = CGRectMake(0, 0, w, h);
+        CGContextDrawImage(ctx, r, _image);
+        CGContextSetBlendMode(ctx, kCGBlendModeSourceIn);
+        CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
+        CGContextFillRect(ctx, r);
+        _flash = CGBitmapContextCreateImage(ctx);
+        CGContextRelease(ctx);
+    }
+    return _flash;
+}
 
 - (void)dealloc {
     if (_image) CGImageRelease(_image);
+    if (_flash) CGImageRelease(_flash);
 }
 
 @end
@@ -118,41 +139,3 @@
 }
 
 @end
-
-void MSDrawSpriteFrame(CGContextRef ctx, MSSpriteSheet *sheet, NSInteger frame,
-                       CGRect dest, BOOL flipX, UIColor *tint, CGFloat alpha) {
-    if (!sheet || !sheet.valid || !ctx) return;
-    if (frame < 0) frame = 0;
-    if (frame >= sheet.frameCount) frame = sheet.frameCount - 1;
-
-    CGRect crop = CGRectMake(frame * sheet.frameWidth, 0,
-                             sheet.frameWidth, sheet.frameHeight);
-    CGImageRef piece = CGImageCreateWithImageInRect(sheet.image, crop);
-    if (!piece) {
-        [MSLog throttled:MSLogCatRender key:@"crop-fail"
-                     fmt:@"프레임을 잘라내지 못했다 frame=%ld", (long)frame];
-        return;
-    }
-
-    CGContextSaveGState(ctx);
-    CGContextSetAlpha(ctx, alpha);
-    CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);  // 도트는 보간하지 않는다
-
-    // UIKit 좌표는 y가 아래로 늘어나므로 이미지가 뒤집힌다. 뒤집어서 되돌린다.
-    CGContextTranslateCTM(ctx, CGRectGetMinX(dest), CGRectGetMinY(dest));
-    CGContextTranslateCTM(ctx, flipX ? dest.size.width : 0, dest.size.height);
-    CGContextScaleCTM(ctx, flipX ? -1.0 : 1.0, -1.0);
-    CGRect local = CGRectMake(0, 0, dest.size.width, dest.size.height);
-
-    CGContextDrawImage(ctx, local, piece);
-
-    if (tint) {
-        // 피격 섬광 — 스프라이트 모양 그대로 색을 덮는다
-        CGContextClipToMask(ctx, local, piece);
-        CGContextSetFillColorWithColor(ctx, tint.CGColor);
-        CGContextFillRect(ctx, local);
-    }
-
-    CGContextRestoreGState(ctx);
-    CGImageRelease(piece);
-}

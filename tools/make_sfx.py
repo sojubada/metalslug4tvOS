@@ -129,10 +129,90 @@ def game_over():
     return out
 
 
+NOTE = {n: i for i, n in enumerate(["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"])}
+
+
+def freq(name):
+    """'A4' → 440.0"""
+    return 440.0 * 2 ** ((NOTE[name[:-1]] - 9 + (int(name[-1]) - 4) * 12) / 12)
+
+
+def song(bpm, lead, bass, drums, echo=0.0):
+    """세 성부 반복곡. lead·bass 는 '음:길이(16분음표)' 줄, drums 는 16칸 무늬.
+    끝의 여운은 앞으로 돌려 더해 반복되는 자리가 튀지 않게 한다."""
+    step = int(RATE * 60 / bpm / 4)
+    total = sum(int(t.split(":")[1]) for t in lead.split())
+    assert total == sum(int(t.split(":")[1]) for t in bass.split()), "성부 길이가 다르다"
+    n = total * step
+    buf = [0.0] * n
+
+    def voice(line, duty, vol, decay):
+        pos = 0
+        for tok in line.split():
+            name, ln = tok.split(":"); ln = int(ln) * step
+            if name != "-":
+                f = freq(name)
+                for i in range(int(ln * 0.94)):
+                    ph = (f * i / RATE) % 1.0
+                    e = min(1.0, i / 60) * max(0.0, 1 - i / ln * decay)
+                    buf[(pos + i) % n] += (1.0 if ph < duty else -1.0) * vol * e
+            pos += ln
+
+    voice(lead, 0.25, 0.13, 0.55)
+    voice(bass, 0.5, 0.12, 0.7)
+    snare, hat = lowpass(noise(step * 2, 5), 0.6), noise(step, 9)
+    for s16 in range(total):
+        c = drums[s16 % len(drums)]
+        at = s16 * step
+        if c == "K":
+            for i in range(step * 2):
+                buf[(at + i) % n] += math.sin(2 * math.pi * (45 * i / RATE + 2.2 * (1 - math.exp(-i / 500)))) * 0.42 * (1 - i / step / 2) ** 1.5
+        elif c == "S":
+            for i in range(step * 2):
+                buf[(at + i) % n] += snare[i] * 0.30 * (1 - i / step / 2) ** 3
+        if c in "Kh":
+            for i in range(step // 2):
+                buf[(at + i) % n] += hat[i] * 0.05 * (1 - 2 * i / step) ** 2
+    if echo:
+        d = step * 3
+        buf = [buf[i] + echo * buf[i - d] for i in range(n)]
+    peak = max(abs(v) for v in buf)
+    return [v / peak * 0.8 for v in buf]
+
+
+def bgm_stage():
+    """진군곡. 새로 지은 가락이다."""
+    a = "D4:2 F4:2 A4:4 G4:2 F4:2 E4:4 F4:2 G4:2 A4:2 D5:2 C5:6 A4:2 "
+    b = "A#4:4 A4:2 G4:2 F4:4 D4:4 E4:2 F4:2 G4:2 E4:2 A4:8 "
+    c = "D5:4 C5:2 A4:2 A#4:4 G4:4 C5:4 A#4:2 G4:2 A4:4 F4:4 "
+    d = "G4:2 A4:2 A#4:2 C5:2 D5:4 A4:4 G4:2 F4:2 E4:2 C#4:2 D4:6 -:2 "
+    walk = lambda r, f: f"{r}:2 {r}:1 {r}:1 {f}:2 {r}:2 "
+    ab = walk("D2", "A2") * 2 + walk("F2", "C3") * 2 + walk("A#1", "F2") * 2 + walk("C2", "G2") + walk("A1", "E2")
+    cd = walk("A#1", "F2") + walk("G1", "D2") + walk("C2", "G2") + walk("F2", "C3") + walk("G1", "D2") + walk("D2", "A2") + walk("A1", "E2") + walk("D2", "A2")
+    return song(132, (a + b) * 2 + c + d + a + b, ab * 2 + cd + ab, "KhhhShhKKhKhShhS", 0.25)
+
+
+def bgm_boss():
+    """보스전. 빠르고 낮은 단조 반복."""
+    a = "E4:1 E4:1 G4:2 E4:1 E4:1 A#4:2 A4:2 G4:2 E4:2 D#4:2 "
+    b = "E4:1 E4:1 G4:2 B4:2 D5:2 C5:2 B4:2 G4:2 F#4:2 "
+    c = "C5:4 B4:4 A#4:4 A4:4 G4:2 F#4:2 F4:2 E4:2 D#4:4 B3:4 "
+    run = lambda r: f"{r}:1 " * 8
+    return song(158, (a + b) * 2 + c, (run("E2") * 2 + run("E2") + run("D2")) * 2 + run("C2") + run("A#1") + run("G1") + run("B1"),
+                "KhKhShKhKhKhShSS", 0.2)
+
+
+def clear():
+    """스테이지 클리어 팡파르."""
+    out = song(150, "D4:2 F4:2 A4:2 D5:4 A4:2 D5:12", "D2:2 D2:2 D2:2 D2:4 A2:2 D2:12", "h", 0.2)
+    return [v * 0.6 for v in out]
+
+
 SFX = {
     "shoot": shoot, "grenade": grenade_throw, "explosion": explosion,
     "jump": jump, "hit": hit, "pickup": pickup,
     "slug": slug_board, "gameover": game_over,
+    "clear": clear, "bgm_stage": bgm_stage, "bgm_boss": bgm_boss,
 }
 
 

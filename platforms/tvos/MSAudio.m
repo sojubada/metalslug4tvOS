@@ -9,6 +9,8 @@ static const NSInteger kVoicesPerSound = 4;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSMutableArray<AVAudioPlayer *> *> *pools;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *cursors;
 @property (nonatomic, assign) BOOL ready;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, AVAudioPlayer *> *songs;
+@property (nonatomic, copy) NSString *musicName;
 @end
 
 @implementation MSAudio
@@ -24,6 +26,7 @@ static const NSInteger kVoicesPerSound = 4;
     if ((self = [super init])) {
         _pools = [NSMutableDictionary dictionary];
         _cursors = [NSMutableDictionary dictionary];
+        _songs = [NSMutableDictionary dictionary];
     }
     return self;
 }
@@ -43,7 +46,7 @@ static const NSInteger kVoicesPerSound = 4;
     }
 
     NSArray<NSString *> *names = @[@"shoot", @"grenade", @"explosion", @"jump",
-                                   @"hit", @"pickup", @"slug", @"gameover"];
+                                   @"hit", @"pickup", @"slug", @"gameover", @"clear"];
     NSInteger ok = 0, bad = 0;
     for (NSString *name in names) {
         NSString *path = [[NSBundle mainBundle].resourcePath
@@ -77,9 +80,20 @@ static const NSInteger kVoicesPerSound = 4;
             bad++;
         }
     }
+    for (NSString *name in @[@"bgm_stage", @"bgm_boss"]) {
+        NSString *path = [[NSBundle mainBundle].resourcePath stringByAppendingPathComponent:
+                          [NSString stringWithFormat:@"assets/sfx/%@.wav", name]];
+        NSError *merr = nil;
+        AVAudioPlayer *p = [[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:path] error:&merr];
+        if (!p) { [MSLog error:@"audio" nsError:merr context:[NSString stringWithFormat:@"음악 적재 %@", name]]; bad++; continue; }
+        p.numberOfLoops = -1;
+        p.volume = 0.45;
+        [p prepareToPlay];
+        self.songs[name] = p;
+    }
     self.ready = YES;
-    [MSLog info:@"audio" fmt:@"효과음 준비 끝 성공=%ld 실패=%ld (소리당 %ld성부)",
-                            (long)ok, (long)bad, (long)kVoicesPerSound];
+    [MSLog info:@"audio" fmt:@"효과음 준비 끝 성공=%ld 실패=%ld 음악=%ld (소리당 %ld성부)",
+                            (long)ok, (long)bad, (long)self.songs.count, (long)kVoicesPerSound];
 }
 
 - (void)play:(NSString *)name {
@@ -95,6 +109,19 @@ static const NSInteger kVoicesPerSound = 4;
     [p play];
 }
 
+- (void)setMusic:(NSString *)name {
+    AVAudioPlayer *now = self.musicName ? self.songs[self.musicName] : nil;
+    if (name == self.musicName || [name isEqualToString:self.musicName]) {
+        if (now && !now.isPlaying) [now play];   // 다른 앱 소리 등으로 끊겼으면 잇는다
+        return;
+    }
+    [now pause];
+    self.musicName = name;
+    if (!name) return;
+    BOOL ok = [self.songs[name] play];
+    [MSLog info:@"audio" fmt:@"음악 %@ 재생=%d", name, ok];
+}
+
 - (void)playEvents:(uint32_t)events enabled:(BOOL)enabled {
     if (!events) return;
     if (!self.ready) [self start];
@@ -108,6 +135,7 @@ static const NSInteger kVoicesPerSound = 4;
     if (events & MS_SFX_PICKUP)    [self play:@"pickup"];
     if (events & MS_SFX_SLUG)      [self play:@"slug"];
     if (events & MS_SFX_GAMEOVER)  [self play:@"gameover"];
+    if (events & MS_SFX_CLEAR)     [self play:@"clear"];
 }
 
 @end

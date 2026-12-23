@@ -25,6 +25,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Game rule tests
+        run: cc -Icore/include core/src/ms_game.c tests/core_test.c -lm -o /tmp/core_test && /tmp/core_test
+
       - name: Select Xcode
         run: |
           for candidate in /Applications/Xcode_16.4.app /Applications/Xcode_16.3.app /Applications/Xcode_16.2.app /Applications/Xcode_16.1.app /Applications/Xcode_16.app; do

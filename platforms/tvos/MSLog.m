@@ -31,9 +31,10 @@ static NSDateFormatter *gStamp = nil;
         gStamp = [[NSDateFormatter alloc] init];
         gStamp.dateFormat = @"yyyy-MM-dd HH:mm:ss.SSS";
 
-        NSString *docs = NSSearchPathForDirectoriesInDomains(
-            NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-        NSString *dir = [docs stringByAppendingPathComponent:@"DiagLog"];
+        // 애플TV 는 Documents 쓰기를 거부한다. Library/Caches 에 남긴다.
+        NSString *caches = NSSearchPathForDirectoriesInDomains(
+            NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+        NSString *dir = [caches stringByAppendingPathComponent:@"Diag"];
         [[NSFileManager defaultManager] createDirectoryAtPath:dir
                                   withIntermediateDirectories:YES
                                                    attributes:nil
@@ -46,6 +47,7 @@ static NSDateFormatter *gStamp = nil;
                      [fileFmt stringFromDate:[NSDate date]]]];
         [[NSFileManager defaultManager] createFileAtPath:gLogPath contents:nil attributes:nil];
         gHandle = [NSFileHandle fileHandleForWritingAtPath:gLogPath];
+        if (!gHandle) NSLog(@"[MSLog] 로그 파일을 열지 못했다: %@", gLogPath);
 
         [self pruneOldLogsIn:dir keep:8];
     });

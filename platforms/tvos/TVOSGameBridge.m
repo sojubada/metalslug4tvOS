@@ -1,26 +1,87 @@
 #import "TVOSGameBridge.h"
 #import "MSSprite.h"
 #import "MSLog.h"
+#import <QuartzCore/QuartzCore.h>
 #import <math.h>
 
 static NSString *const kMSOrigPrefsBlobKey = @"com.tvos166.metalslug.original.prefs.v1";
 
 /* 화면 구성
  *
- * 게임 세계는 1920x1080 을 기준으로 짜여 있고 지면은 y=540 이다. 그대로 그리면
- * 지면이 화면 한가운데에 와서 아래쪽 절반이 빈 모래밭이 된다. 그래서 지면을
- * 화면 높이의 78% 지점에 놓고 그만큼 확대한다. 1080p 에서 배율은 1.56 이 되고
- * 가로로 보이는 세계는 약 1230 단위가 된다.
+ * 게임 세계의 지면은 y=540 이다. 그 지면을 화면 높이의 78% 지점에 놓고 그만큼
+ * 확대한다. 16:9 화면에서 가로로 보이는 세계는 약 1230 단위이고, 이 값을 코어에
+ * 알려 카메라·적의 등장·탄 정리가 보이는 화면과 어긋나지 않게 한다.
  */
 static const CGFloat kGroundScreenRatio = 0.78;
+
+/// 재생/일시정지를 이만큼 누르고 있으면 장갑차에 타거나 내린다 (초)
+static const NSTimeInterval kLongPress = 0.45;
 
 @implementation TVOSGameView {
     MSSpriteSheet *_shRun, *_shJump, *_shFire, *_shHit;
     MSSpriteSheet *_shEnemyRun, *_shEnemyAttack, *_shEnemyDeath, *_shGrenadier, *_shPara;
-    MSSpriteSheet *_shTank, *_shHeli, *_shSlug, *_shBunker;
+    MSSpriteSheet *_shTank, *_shHeli, *_shSlug, *_shBunker, *_shBossTank, *_shBossCannon;
     MSSpriteSheet *_shExplosion, *_shMuzzle, *_shBullets, *_shSmoke, *_shImpact;
-    MSSpriteSheet *_shGround, *_shBGFar, *_shBGMid, *_shDigits, *_shIcons;
+    MSSpriteSheet *_shGround, *_shBGFar, *_shBGMid, *_shDigits, *_shIcons, *_shItems, *_shHostage;
     BOOL _sheetsReady;
+
+    CAGradientLayer *_sky;
+    CALayer *_stage;                       // 스프라이트 레이어가 들어가는 곳
+    NSMutableArray<CALayer *> *_pool;      // 그린 순서가 곧 앞뒤 순서
+    NSUInteger _used;
+    UILabel *_title, *_subtitle;
+
+    uint32_t _latched;                     // 눌린 순간을 놓치지 않으려고 잡아 둔 버튼
+    NSTimeInterval _playPauseAt;
+    BOOL _menuTaken;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.backgroundColor = [UIColor blackColor];
+        self.clipsToBounds = YES;
+        _pool = [NSMutableArray array];
+
+        _sky = [CAGradientLayer layer];    // 위는 짙은 청보라, 아래는 사막 노을
+        _sky.colors = @[(id)[UIColor colorWithRed:0.17 green:0.21 blue:0.38 alpha:1].CGColor,
+                        (id)[UIColor colorWithRed:0.52 green:0.42 blue:0.46 alpha:1].CGColor,
+                        (id)[UIColor colorWithRed:0.93 green:0.66 blue:0.37 alpha:1].CGColor];
+        _sky.locations = @[@0, @0.55, @1];
+        [self.layer addSublayer:_sky];
+        _stage = [CALayer layer];
+        [self.layer addSublayer:_stage];
+
+        _title = [self makeLabel:84 weight:UIFontWeightHeavy];
+        _subtitle = [self makeLabel:38 weight:UIFontWeightSemibold];
+    }
+    return self;
+}
+
+- (UILabel *)makeLabel:(CGFloat)size weight:(UIFontWeight)weight {
+    UILabel *l = [[UILabel alloc] init];
+    l.font = [UIFont systemFontOfSize:size weight:weight];
+    l.textColor = [UIColor whiteColor];
+    l.textAlignment = NSTextAlignmentCenter;
+    l.numberOfLines = 0;
+    l.shadowColor = [UIColor blackColor];
+    l.shadowOffset = CGSizeMake(3, 3);
+    l.hidden = YES;
+    [self addSubview:l];
+    return l;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGSize sz = self.bounds.size;
+    if (sz.height <= 0) return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _sky.frame = CGRectMake(0, 0, sz.width, sz.height * kGroundScreenRatio);
+    _stage.frame = self.bounds;
+    [CATransaction commit];
+    _title.frame = CGRectMake(0, sz.height * 0.32, sz.width, 110);
+    _subtitle.frame = CGRectMake(sz.width * 0.1, sz.height * 0.32 + 110, sz.width * 0.8, 110);
+    if (self.gameState) ms_set_view_width(self.gameState, (float)(sz.width / [self worldScale]));
 }
 
 - (BOOL)canBecomeFocused { return YES; }
@@ -51,6 +112,10 @@ static const CGFloat kGroundScreenRatio = 0.78;
     _shBGMid       = [st sheet:@"Map/BG_Mid" frames:6];
     _shDigits      = [st sheet:@"UI/Font_Numbers" frames:10];
     _shIcons       = [st sheet:@"UI/HUD_Icons" frames:5];
+    _shItems       = [st sheet:@"Item/Items" frames:8];
+    _shHostage     = [st sheet:@"Item/Hostage" frames:3];
+    _shBossTank    = [st sheet:@"Character/Boss/Boss_Tank" frames:1];
+    _shBossCannon  = [st sheet:@"Character/Boss/Boss_Cannon" frames:1];
     _sheetsReady = YES;
 }
 
@@ -81,39 +146,33 @@ static const CGFloat kGroundScreenRatio = 0.78;
     }
 }
 
-- (void)applyResolutionSettings {
-    ms_game_state_t *st = self.gameState;
-    if (!st) return;
-    CGFloat desiredScale = (CGFloat)st->effective_render_scale;
-    if (st->switches.remaster_tier >= 2 && desiredScale < 1.5 && st->switches.hi_res_upscale) desiredScale = 1.5;
-    if (desiredScale > 2.0) desiredScale = 2.0;
-    if (desiredScale < 1.0) desiredScale = 1.0;
-    self.contentScaleFactor = desiredScale;
-    [MSLog info:MSLogCatRender fmt:@"렌더 배율 %.2f (%dx%d, tier=%d)",
-          desiredScale, st->target_width, st->target_height, st->switches.remaster_tier];
-    [self setNeedsDisplay];
-}
-
-- (void)cycleResolutionScale {
-    ms_game_state_t *st = self.gameState;
-    if (!st) return;
-    int cur = st->switches.render_scale_percent;
-    int next = (cur < 150) ? 150 : ((cur < 200) ? 200 : 100);
-    st->switches.hi_res_upscale = (next > 100);
-    st->switches.render_scale_percent = next;
-    ms_recalc_resolution(st);
-    [self applyResolutionSettings];
-    [self savePreferencesToDefaults];
-    [MSLog info:MSLogCatInput fmt:@"해상도 배율 전환 %d%% -> %d%%", cur, next];
-}
-
 #pragma mark - 입력
 
+- (void)toggleSound {
+    ms_game_state_t *st = self.gameState;
+    if (!st) return;
+    st->switches.sound_enabled = !st->switches.sound_enabled;
+    [self savePreferencesToDefaults];
+    [MSLog info:MSLogCatInput fmt:@"소리 %@", st->switches.sound_enabled ? @"켬" : @"끔"];
+}
+
+- (void)clearInput {
+    self.activeInputMask = 0;
+    _latched = 0;
+    _playPauseAt = 0;
+}
+
+- (void)press:(uint32_t)bit down:(BOOL)down {
+    if (down) { self.activeInputMask |= bit; _latched |= bit; }
+    else self.activeInputMask &= ~bit;
+}
+
 - (uint32_t)pollCombinedInputMask {
-    uint32_t mask = self.activeInputMask;
+    uint32_t mask = self.activeInputMask | _latched;
+    _latched = 0;
     for (GCController *ctrl in [GCController controllers]) {
-        if (ctrl.extendedGamepad) {
-            GCExtendedGamepad *gp = ctrl.extendedGamepad;
+        GCExtendedGamepad *gp = ctrl.extendedGamepad;
+        if (gp) {
             if (gp.dpad.left.isPressed || gp.leftThumbstick.xAxis.value < -0.35f)  mask |= MS_INPUT_LEFT;
             if (gp.dpad.right.isPressed || gp.leftThumbstick.xAxis.value > 0.35f)  mask |= MS_INPUT_RIGHT;
             if (gp.dpad.up.isPressed || gp.leftThumbstick.yAxis.value > 0.45f)     mask |= MS_INPUT_UP;
@@ -121,152 +180,206 @@ static const CGFloat kGroundScreenRatio = 0.78;
             if (gp.buttonX.isPressed || gp.rightTrigger.isPressed) mask |= MS_INPUT_FIRE;
             if (gp.buttonB.isPressed) mask |= MS_INPUT_GRENADE;
             if (gp.buttonY.isPressed) mask |= MS_INPUT_SLUG_TOGGLE;
+            if (gp.buttonMenu.isPressed) mask |= MS_INPUT_PAUSE;
+            continue;
+        }
+        GCMicroGamepad *mg = ctrl.microGamepad;   // Siri Remote 의 터치면
+        if (mg) {
+            mg.reportsAbsoluteDpadValues = YES;
+            float x = mg.dpad.xAxis.value, y = mg.dpad.yAxis.value;
+            if (x < -0.35f) mask |= MS_INPUT_LEFT;
+            if (x >  0.35f) mask |= MS_INPUT_RIGHT;
+            if (y >  0.60f && fabsf(x) < 0.35f) mask |= MS_INPUT_UP;
         }
     }
     return mask;
 }
 
-- (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
-    for (UIPress *p in presses) {
-        UIKey *key = p.key;
-        if (key) {
-            NSString *ch = key.charactersIgnoringModifiers.lowercaseString;
-            if ([ch isEqualToString:@"a"] || key.keyCode == UIKeyboardHIDUsageKeyboardLeftArrow) self.activeInputMask |= MS_INPUT_LEFT;
-            else if ([ch isEqualToString:@"d"] || key.keyCode == UIKeyboardHIDUsageKeyboardRightArrow) self.activeInputMask |= MS_INPUT_RIGHT;
-            else if (key.keyCode == UIKeyboardHIDUsageKeyboardUpArrow) self.activeInputMask |= MS_INPUT_UP;
-            else if ([ch isEqualToString:@"w"] || key.keyCode == UIKeyboardHIDUsageKeyboardSpacebar) self.activeInputMask |= MS_INPUT_JUMP;
-            else if ([ch isEqualToString:@"j"] || [ch isEqualToString:@"z"]) self.activeInputMask |= MS_INPUT_FIRE;
-            else if ([ch isEqualToString:@"k"] || [ch isEqualToString:@"x"]) self.activeInputMask |= MS_INPUT_GRENADE;
-            else if ([ch isEqualToString:@"e"] || key.keyCode == UIKeyboardHIDUsageKeyboardReturnOrEnter) self.activeInputMask |= MS_INPUT_SLUG_TOGGLE;
-            else if ([ch isEqualToString:@"r"]) [self cycleResolutionScale];
-            else if (key.keyCode == UIKeyboardHIDUsageKeyboardEscape || [ch isEqualToString:@"p"]) self.activeInputMask |= MS_INPUT_PAUSE;
-        } else if (p.type == UIPressTypeSelect) self.activeInputMask |= MS_INPUT_FIRE;
-        else if (p.type == UIPressTypePlayPause) self.activeInputMask |= MS_INPUT_PAUSE;
+/// 글쇠는 자리(keyCode)로 가린다. 글자로 가리면 한글 자판일 때 A 가 'ㅁ' 이 되어 먹지 않는다.
+- (uint32_t)bitForKey:(UIKeyboardHIDUsage)code {
+    switch (code) {
+        case UIKeyboardHIDUsageKeyboardA: case UIKeyboardHIDUsageKeyboardLeftArrow:     return MS_INPUT_LEFT;
+        case UIKeyboardHIDUsageKeyboardD: case UIKeyboardHIDUsageKeyboardRightArrow:    return MS_INPUT_RIGHT;
+        case UIKeyboardHIDUsageKeyboardUpArrow:                                         return MS_INPUT_UP;
+        case UIKeyboardHIDUsageKeyboardW: case UIKeyboardHIDUsageKeyboardSpacebar:      return MS_INPUT_JUMP;
+        case UIKeyboardHIDUsageKeyboardJ: case UIKeyboardHIDUsageKeyboardZ:             return MS_INPUT_FIRE;
+        case UIKeyboardHIDUsageKeyboardK: case UIKeyboardHIDUsageKeyboardX:             return MS_INPUT_GRENADE;
+        case UIKeyboardHIDUsageKeyboardE: case UIKeyboardHIDUsageKeyboardReturnOrEnter: return MS_INPUT_SLUG_TOGGLE;
+        case UIKeyboardHIDUsageKeyboardP: case UIKeyboardHIDUsageKeyboardEscape:        return MS_INPUT_PAUSE;
+        default: return 0;
     }
-    [super pressesBegan:presses withEvent:event];
+}
+
+/// 처리했으면 YES. 처리한 버튼은 시스템으로 넘기지 않는다(넘기면 ESC·메뉴에서 앱이 닫힌다).
+- (BOOL)handle:(UIPress *)p down:(BOOL)down {
+    if (p.key) {
+        if (p.key.keyCode == UIKeyboardHIDUsageKeyboardM) { if (down) [self toggleSound]; return YES; }
+        uint32_t bit = [self bitForKey:p.key.keyCode];
+        if (!bit) return NO;
+        [self press:bit down:down];
+        return YES;
+    }
+    switch (p.type) {
+        case UIPressTypeLeftArrow:  [self press:MS_INPUT_LEFT down:down];    return YES;
+        case UIPressTypeRightArrow: [self press:MS_INPUT_RIGHT down:down];   return YES;
+        case UIPressTypeUpArrow:    [self press:MS_INPUT_JUMP down:down];    return YES;
+        case UIPressTypeDownArrow:  [self press:MS_INPUT_GRENADE down:down]; return YES;
+        case UIPressTypeSelect:     [self press:MS_INPUT_FIRE down:down];    return YES;
+        case UIPressTypePlayPause:
+            // 짧게 누르면 일시정지, 길게 누르면 장갑차. 뗄 때 정한다.
+            if (down) _playPauseAt = CACurrentMediaTime();
+            else if (_playPauseAt > 0) {
+                BOOL lng = CACurrentMediaTime() - _playPauseAt >= kLongPress && !self.gameState->paused;
+                _latched |= lng ? MS_INPUT_SLUG_TOGGLE : MS_INPUT_PAUSE;
+                _playPauseAt = 0;
+            }
+            return YES;
+        case UIPressTypeMenu: {
+            // 놀이 중에는 일시정지, 멈춘 상태에서는 시스템에 맡겨 앱을 나간다.
+            ms_game_state_t *st = self.gameState;
+            if (down) {
+                _menuTaken = st && !st->paused && !st->game_over;
+                if (_menuTaken) _latched |= MS_INPUT_PAUSE;
+            }
+            return _menuTaken;
+        }
+        default: return NO;
+    }
+}
+
+- (NSSet<UIPress *> *)unhandled:(NSSet<UIPress *> *)presses down:(BOOL)down {
+    NSMutableSet *rest = [NSMutableSet set];
+    for (UIPress *p in presses) if (![self handle:p down:down]) [rest addObject:p];
+    return rest;
+}
+
+- (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+    NSSet *rest = [self unhandled:presses down:YES];
+    if (rest.count) [super pressesBegan:rest withEvent:event];
 }
 
 - (void)pressesEnded:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
-    for (UIPress *p in presses) {
-        UIKey *key = p.key;
-        if (key) {
-            NSString *ch = key.charactersIgnoringModifiers.lowercaseString;
-            if ([ch isEqualToString:@"a"] || key.keyCode == UIKeyboardHIDUsageKeyboardLeftArrow) self.activeInputMask &= ~MS_INPUT_LEFT;
-            else if ([ch isEqualToString:@"d"] || key.keyCode == UIKeyboardHIDUsageKeyboardRightArrow) self.activeInputMask &= ~MS_INPUT_RIGHT;
-            else if (key.keyCode == UIKeyboardHIDUsageKeyboardUpArrow) self.activeInputMask &= ~MS_INPUT_UP;
-            else if ([ch isEqualToString:@"w"] || key.keyCode == UIKeyboardHIDUsageKeyboardSpacebar) self.activeInputMask &= ~MS_INPUT_JUMP;
-            else if ([ch isEqualToString:@"j"] || [ch isEqualToString:@"z"]) self.activeInputMask &= ~MS_INPUT_FIRE;
-            else if ([ch isEqualToString:@"k"] || [ch isEqualToString:@"x"]) self.activeInputMask &= ~MS_INPUT_GRENADE;
-            else if ([ch isEqualToString:@"e"] || key.keyCode == UIKeyboardHIDUsageKeyboardReturnOrEnter) self.activeInputMask &= ~MS_INPUT_SLUG_TOGGLE;
-            else if (key.keyCode == UIKeyboardHIDUsageKeyboardEscape || [ch isEqualToString:@"p"]) self.activeInputMask &= ~MS_INPUT_PAUSE;
-        } else if (p.type == UIPressTypeSelect) self.activeInputMask &= ~MS_INPUT_FIRE;
-        else if (p.type == UIPressTypePlayPause) self.activeInputMask &= ~MS_INPUT_PAUSE;
-    }
-    [super pressesEnded:presses withEvent:event];
+    NSSet *rest = [self unhandled:presses down:NO];
+    if (rest.count) [super pressesEnded:rest withEvent:event];
 }
 
-#pragma mark - 좌표 변환
+- (void)pressesCancelled:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+    [self clearInput];
+    [super pressesCancelled:presses withEvent:event];
+}
+
+#pragma mark - 레이어에 그리기
 
 /// 세계 좌표를 화면 좌표로 바꾸는 배율
-- (CGFloat)worldScaleForRect:(CGRect)rect {
-    return (rect.size.height * kGroundScreenRatio) / MS_GROUND_Y;
+- (CGFloat)worldScale {
+    return (self.bounds.size.height * kGroundScreenRatio) / MS_GROUND_Y;
 }
 
-/// 발밑 중심을 기준으로 스프라이트를 놓는다. 높이를 주면 가로는 비율대로 따라간다.
-- (void)drawSheet:(MSSpriteSheet *)sheet frame:(NSInteger)frame
-              ctx:(CGContextRef)ctx footX:(CGFloat)fx footY:(CGFloat)fy
-           height:(CGFloat)h flip:(BOOL)flip tint:(UIColor *)tint alpha:(CGFloat)alpha {
+- (CALayer *)nextLayer {
+    if (_used == _pool.count) {
+        CALayer *l = [CALayer layer];
+        l.magnificationFilter = kCAFilterNearest;   // 도트는 보간하지 않는다
+        [_stage addSublayer:l];
+        [_pool addObject:l];
+    }
+    CALayer *l = _pool[_used++];
+    l.hidden = NO;
+    return l;
+}
+
+- (void)put:(CGImageRef)image sheet:(MSSpriteSheet *)sheet frame:(NSInteger)frame rect:(CGRect)r
+       flip:(BOOL)flip angle:(CGFloat)angle alpha:(CGFloat)alpha {
+    CALayer *l = [self nextLayer];
+    if (l.contents != (__bridge id)image) l.contents = (__bridge id)image;
+    CGFloat n = sheet.frameCount;
+    frame = MAX(0, MIN(sheet.frameCount - 1, frame));
+    l.contentsRect = CGRectMake(frame / n, 0, 1.0 / n, 1);
+    l.backgroundColor = NULL;
+    l.cornerRadius = 0;
+    l.opacity = alpha;
+    l.affineTransform = CGAffineTransformIdentity;
+    l.bounds = CGRectMake(0, 0, r.size.width, r.size.height);
+    l.position = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r));
+    if (flip || angle != 0) l.affineTransform = CGAffineTransformScale(CGAffineTransformMakeRotation(angle), flip ? -1 : 1, 1);
+}
+
+- (void)put:(MSSpriteSheet *)sheet frame:(NSInteger)frame rect:(CGRect)r {
+    if (sheet.valid) [self put:sheet.image sheet:sheet frame:frame rect:r flip:NO angle:0 alpha:1];
+}
+
+- (void)fill:(CGRect)r color:(UIColor *)c radius:(CGFloat)radius {
+    CALayer *l = [self nextLayer];
+    l.contents = nil;
+    l.opacity = 1;
+    l.affineTransform = CGAffineTransformIdentity;
+    l.frame = r;
+    l.cornerRadius = radius;
+    l.backgroundColor = c.CGColor;
+}
+
+/// 발밑 중심을 기준으로 놓는다. 높이를 주면 가로는 비율대로 따라간다.
+- (void)stand:(MSSpriteSheet *)sheet frame:(NSInteger)frame footX:(CGFloat)fx footY:(CGFloat)fy
+       height:(CGFloat)h flip:(BOOL)flip flash:(BOOL)flash alpha:(CGFloat)alpha {
+    CGFloat w = sheet.valid ? h * sheet.frameWidth / MAX(1.0, sheet.frameHeight) : h * 0.7;
+    CGRect r = CGRectMake(fx - w * 0.5, fy - h, w, h);
+    if (!sheet.valid) { [self fill:r color:[UIColor colorWithRed:0.84 green:0.22 blue:0.2 alpha:1] radius:0]; return; }
+    [self put:sheet.image sheet:sheet frame:frame rect:r flip:flip angle:0 alpha:alpha];
+    if (flash && sheet.flashImage) [self put:sheet.flashImage sheet:sheet frame:frame rect:r flip:flip angle:0 alpha:0.75];
+}
+
+/// 화면을 가로로 채우도록 그림을 이어 깐다
+- (void)tile:(MSSpriteSheet *)sheet y:(CGFloat)y height:(CGFloat)h offset:(CGFloat)off {
     if (!sheet.valid) return;
-    CGFloat aspect = sheet.frameWidth / MAX(1.0, sheet.frameHeight);
-    CGFloat w = h * aspect;
-    CGRect dest = CGRectMake(fx - w * 0.5, fy - h, w, h);
-    MSDrawSpriteFrame(ctx, sheet, frame, dest, flip, tint, alpha);
+    CGFloat w = h * sheet.frameWidth / MAX(1.0, sheet.frameHeight);
+    for (CGFloat x = -fmod(off, w); x < self.bounds.size.width; x += w)
+        [self put:sheet frame:0 rect:CGRectMake(x, y, w + 1, h)];
 }
 
 #pragma mark - 배경
 
-- (void)drawBackground:(CGContextRef)ctx rect:(CGRect)rect scale:(CGFloat)k camera:(CGFloat)camX {
-    CGFloat groundY = rect.size.height * kGroundScreenRatio;
+- (void)drawBackground:(CGFloat)k camera:(CGFloat)camX {
+    CGSize sz = self.bounds.size;
+    CGFloat groundY = sz.height * kGroundScreenRatio;
 
-    // 하늘 — 위는 짙은 청보라, 아래는 사막 노을
-    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    CGFloat comps[] = { 0.17, 0.21, 0.38, 1.0,
-                        0.52, 0.42, 0.46, 1.0,
-                        0.93, 0.66, 0.37, 1.0 };
-    CGFloat locs[] = { 0.0, 0.55, 1.0 };
-    CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, locs, 3);
-    CGContextSaveGState(ctx);
-    CGContextClipToRect(ctx, CGRectMake(0, 0, rect.size.width, groundY));
-    CGContextDrawLinearGradient(ctx, grad, CGPointMake(0, 0), CGPointMake(0, groundY), 0);
-    CGContextRestoreGState(ctx);
-    CGGradientRelease(grad);
-    CGColorSpaceRelease(cs);
+    CGFloat sunR = sz.height * 0.13;
+    CGFloat sunX = sz.width * 0.72 - camX * 0.06;
+    [self fill:CGRectMake(sunX - sunR, groundY - sz.height * 0.26 - sunR * 1.3, sunR * 2, sunR * 2)
+         color:[UIColor colorWithRed:1.0 green:0.80 blue:0.42 alpha:1.0] radius:sunR];
 
-    // 해
-    CGFloat sunR = rect.size.height * 0.13;
-    CGFloat sunX = rect.size.width * 0.72 - fmodf(camX * 0.06f, rect.size.width);
-    [[UIColor colorWithRed:1.0 green:0.80 blue:0.42 alpha:1.0] setFill];
-    CGContextFillEllipseInRect(ctx, CGRectMake(sunX - sunR, groundY - sunR * 2.1, sunR * 2, sunR * 2));
-
-    // 원경 능선 — 시차 0.25 로 천천히 흐른다
-    if (_shBGFar.valid) {
-        CGFloat h = rect.size.height * 0.26;
-        CGFloat w = h * (_shBGFar.frameWidth / MAX(1.0, _shBGFar.frameHeight));
-        CGFloat off = fmodf(camX * 0.25f * k, w);
-        for (CGFloat x = -off - w; x < rect.size.width + w; x += w) {
-            MSDrawSpriteFrame(ctx, _shBGFar, 0, CGRectMake(x, groundY - h, w + 1, h), NO, nil, 1.0);
-        }
-    }
+    [self tile:_shBGFar y:groundY - sz.height * 0.26 height:sz.height * 0.26 offset:camX * 0.25 * k];
 
     // 중경 소품 — 시차 0.6. 위치는 좌표 해시로 정하므로 매 프레임 같은 자리에 선다.
     if (_shBGMid.valid) {
-        CGFloat h = rect.size.height * 0.20;
-        CGFloat spacing = 520.0;
-        CGFloat px = camX * 0.6f;
+        CGFloat spacing = 520.0, px = camX * 0.6;
         long first = (long)floor(px / spacing) - 1;
-        for (long i = first; i < first + 8; i++) {
-            unsigned long hash = (unsigned long)(i * 2654435761u);
-            NSInteger kind = (NSInteger)(hash % 6);
+        for (long i = first; i < first + 6; i++) {
+            uint32_t hash = (uint32_t)i * 2654435761u;
             CGFloat jitter = (CGFloat)((hash >> 8) % 160) - 80.0;
             CGFloat sx = ((CGFloat)i * spacing + jitter - px) * k;
-            if (sx < -300 || sx > rect.size.width + 300) continue;
-            CGFloat hh = h * (0.8 + (CGFloat)((hash >> 16) % 40) / 100.0);
-            [self drawSheet:_shBGMid frame:kind ctx:ctx footX:sx footY:groundY + 4
-                     height:hh flip:((hash >> 24) & 1) tint:nil alpha:1.0];
+            if (sx < -300 || sx > sz.width + 300) continue;
+            [self stand:_shBGMid frame:(hash >> 4) % 6 footX:sx footY:groundY + 6
+                 height:sz.height * 0.20 * (0.8 + (CGFloat)((hash >> 16) % 40) / 100.0)
+                   flip:((hash >> 24) & 1) flash:NO alpha:1];
         }
     }
 
-    // 지면 — 타일을 가로로 반복해 깐다
-    CGFloat belowH = rect.size.height - groundY;
-    if (_shGround.valid) {
-        CGFloat th = MAX(belowH, rect.size.height * 0.24);
-        CGFloat tw = th * (_shGround.frameWidth / MAX(1.0, _shGround.frameHeight));
-        CGFloat off = fmodf(camX * k, tw);
-        for (CGFloat x = -off - tw; x < rect.size.width + tw; x += tw) {
-            MSDrawSpriteFrame(ctx, _shGround, 0,
-                              CGRectMake(x, groundY, tw + 1, th), NO, nil, 1.0);
-        }
-        if (th < belowH) {
-            [[UIColor colorWithRed:0.55 green:0.40 blue:0.24 alpha:1.0] setFill];
-            CGContextFillRect(ctx, CGRectMake(0, groundY + th, rect.size.width, belowH - th));
-        }
-    } else {
-        [[UIColor colorWithRed:0.78 green:0.62 blue:0.41 alpha:1.0] setFill];
-        CGContextFillRect(ctx, CGRectMake(0, groundY, rect.size.width, belowH));
-    }
+    CGFloat below = sz.height - groundY;
+    [self fill:CGRectMake(0, groundY, sz.width, below) color:[UIColor colorWithRed:0.55 green:0.36 blue:0.16 alpha:1] radius:0];
+    [self tile:_shGround y:groundY - 4 height:below + 4 offset:camX * k];
 }
 
-#pragma mark - 캐릭터
+#pragma mark - 등장인물
 
-- (void)drawPlayer:(CGContextRef)ctx state:(ms_game_state_t *)st scale:(CGFloat)k {
+- (void)drawPlayer:(ms_game_state_t *)st scale:(CGFloat)k {
     ms_player_t *p = &st->player;
-    CGFloat fx = (p->x + p->w * 0.5f - st->camera_x) * k;
+    CGFloat fx = (p->x + p->w * 0.5 - st->camera_x) * k;
     CGFloat fy = p->y * k;
     BOOL flip = (p->facing < 0);
+    // 무적 시간에는 깜빡인다
+    CGFloat alpha = (!st->game_over && p->invuln_frames > 0 && (st->tick_count / 3) % 2 == 0) ? 0.45 : 1.0;
 
     if (p->in_slug) {
-        CGFloat h = p->h * 1.15 * k;
-        [self drawSheet:_shSlug frame:0 ctx:ctx footX:fx footY:fy height:h flip:flip tint:nil alpha:1.0];
+        [self stand:_shSlug frame:0 footX:fx footY:fy height:p->h * 1.15 * k flip:flip flash:NO alpha:alpha];
         return;
     }
 
@@ -281,116 +394,105 @@ static const CGFloat kGroundScreenRatio = 0.78;
         case MS_ANIM_HIT:     sheet = _shHit;  frame = MIN(1, p->anim_timer / 6); break;
         case MS_ANIM_DEAD:    sheet = _shHit;  frame = MIN(3, 1 + p->anim_timer / 10); break;
         case MS_ANIM_IDLE:
-        default:              sheet = _shRun;  frame = 0; break;
+        default:              sheet = _shFire; frame = 3; break;
     }
-
-    // 무적 시간에는 깜빡인다
-    CGFloat alpha = 1.0;
-    if (p->invuln_frames > 0 && (st->tick_count / 3) % 2 == 0) alpha = 0.45;
-
-    CGFloat h = p->h * 1.12 * k;
-    [self drawSheet:sheet frame:frame ctx:ctx footX:fx footY:fy height:h flip:flip tint:nil alpha:alpha];
-
-    if (!sheet.valid) {   // 스프라이트가 없을 때의 대체 표시
-        [[UIColor colorWithRed:0.22 green:0.68 blue:0.34 alpha:1.0] setFill];
-        CGContextFillRect(ctx, CGRectMake(fx - p->w * 0.5 * k, fy - h, p->w * k, h));
-    }
+    [self stand:sheet frame:frame footX:fx footY:fy height:p->h * 1.12 * k flip:flip flash:NO alpha:alpha];
 }
 
-- (void)drawEnemies:(CGContextRef)ctx state:(ms_game_state_t *)st scale:(CGFloat)k {
+- (void)drawEnemies:(ms_game_state_t *)st scale:(CGFloat)k {
     for (int i = 0; i < MS_MAX_ENEMIES; ++i) {
         ms_enemy_t *en = &st->enemies[i];
         if (!en->active) continue;
 
-        CGFloat fx = (en->x + 24.0f - st->camera_x) * k;
+        CGFloat fx = (en->x + 24.0 - st->camera_x) * k;
         CGFloat fy = en->y * k;
-        if (fx < -260 || fx > CGRectGetWidth(self.bounds) + 260) continue;
+        if (fx < -320 || fx > self.bounds.size.width + 320) continue;
 
-        BOOL flip = (en->facing > 0);     // 스프라이트는 좌향 기준으로 그려져 있다
-        UIColor *tint = (en->hit_flash > 0)
-            ? [UIColor colorWithWhite:1.0 alpha:0.75] : nil;
-
+        BOOL dying = en->death_timer > 0;
+        BOOL drawnFacingRight = YES;       // 병사 그림은 오른쪽, 차량 그림은 왼쪽을 본다
         MSSpriteSheet *sheet = _shEnemyRun;
         NSInteger frame = 0;
-        CGFloat h = 62.0 * k;
+        CGFloat h = 66.0 * k, alpha = 1;
 
-        if (en->death_timer > 0) {
-            sheet = _shEnemyDeath;
-            frame = MIN(3, en->anim_timer / 6);
-            if (en->kind == MS_ENEMY_TANK || en->kind == MS_ENEMY_HELI) continue;  // 폭발로 대체
-        } else {
-            switch (en->kind) {
-                case MS_ENEMY_TANK:
-                    sheet = _shTank; frame = 0; h = 86.0 * k; break;
-                case MS_ENEMY_HELI:
-                    sheet = _shHeli; frame = (st->tick_count / 3) % 2; h = 74.0 * k; break;
-                case MS_ENEMY_BUNKER_GUARD:
-                    sheet = _shGrenadier; frame = (en->anim_timer / 10) % 3; break;
-                case MS_ENEMY_TOWER_GUARD:
-                    sheet = _shEnemyAttack; frame = (en->ai_timer < 14) ? 1 : 0; break;
-                case MS_ENEMY_PARATROOPER:
-                    sheet = _shPara; frame = (en->vy > 0.0f) ? 0 : 1;
-                    h = (en->vy > 0.0f) ? 100.0 * k : 62.0 * k; break;
-                case MS_ENEMY_INFANTRY:
-                default:
-                    sheet = _shEnemyRun; frame = (en->anim_timer / 6) % 4; break;
-            }
+        switch (en->kind) {
+            case MS_ENEMY_TANK:        sheet = _shTank; h = 86.0 * k; drawnFacingRight = NO; break;
+            case MS_ENEMY_HELI:        sheet = _shHeli; frame = (st->tick_count / 3) % 2; h = 74.0 * k; drawnFacingRight = NO; break;
+            case MS_ENEMY_BOSS_TANK:   sheet = _shBossTank;   h = 150.0 * k; drawnFacingRight = NO; break;
+            case MS_ENEMY_BOSS_CANNON: sheet = _shBossCannon; h = 150.0 * k; drawnFacingRight = NO; break;
+            case MS_ENEMY_BUNKER_GUARD: sheet = _shGrenadier; frame = (en->ai_timer < 12) ? 2 : (en->ai_timer < 26 ? 1 : 0); break;
+            case MS_ENEMY_TOWER_GUARD:  sheet = _shEnemyAttack; frame = (en->ai_timer > 80) ? 1 : 0; break;
+            case MS_ENEMY_PARATROOPER:
+                if (en->vy > 0.0f) { sheet = _shPara; h = 100.0 * k; }
+                else frame = (en->anim_timer / 6) % 4;
+                break;
+            default: frame = (en->anim_timer / 6) % 4; break;
+        }
+        BOOL vehicle = !drawnFacingRight;
+        if (dying && vehicle) {
+            // 차량은 깜빡이며 사라지고 폭발이 덮는다
+            if ((en->death_timer / 4) % 2 == 0) continue;
+            alpha = 0.8;
+        } else if (dying) {
+            sheet = _shEnemyDeath; frame = MIN(3, en->anim_timer / 6);
         }
 
-        // 벙커·망루는 구조물을 먼저 깔고 그 위에 병사를 놓는다
-        if (en->kind == MS_ENEMY_BUNKER_GUARD && _shBunker.valid && en->death_timer == 0) {
-            [self drawSheet:_shBunker frame:0 ctx:ctx footX:fx footY:MS_GROUND_Y * k
-                     height:(MS_GROUND_Y - en->y + 62.0f) * k flip:NO tint:nil alpha:1.0];
-        } else if (en->kind == MS_ENEMY_TOWER_GUARD && en->death_timer == 0) {
-            CGFloat postW = 16.0 * k;
-            [[UIColor colorWithRed:0.42 green:0.30 blue:0.18 alpha:1.0] setFill];
-            CGContextFillRect(ctx, CGRectMake(fx - postW * 0.5, fy, postW, (MS_GROUND_Y - en->y) * k));
-            [[UIColor colorWithRed:0.52 green:0.38 blue:0.23 alpha:1.0] setFill];
-            CGContextFillRect(ctx, CGRectMake(fx - postW * 2.2, fy - 4 * k, postW * 4.4, 8 * k));
+        // 벙커·망루는 구조물을 먼저 깔고 그 위에 병사를 놓는다. 병사가 쓰러져도 남아 있게 한다.
+        if (en->kind == MS_ENEMY_BUNKER_GUARD) {
+            [self stand:_shBunker frame:0 footX:fx footY:MS_GROUND_Y * k height:(MS_GROUND_Y - en->y + 8) * k
+                   flip:NO flash:NO alpha:1];
+        } else if (en->kind == MS_ENEMY_TOWER_GUARD) {
+            CGFloat post = 9.0 * k, top = fy;
+            UIColor *wood = [UIColor colorWithRed:0.42 green:0.27 blue:0.14 alpha:1];
+            UIColor *lit = [UIColor colorWithRed:0.62 green:0.43 blue:0.24 alpha:1];
+            for (int side = -1; side <= 1; side += 2)
+                [self fill:CGRectMake(fx + side * 26 * k - post / 2, top, post, (MS_GROUND_Y - en->y) * k) color:wood radius:0];
+            for (CGFloat y = top + 34 * k; y < MS_GROUND_Y * k - 10 * k; y += 38 * k)
+                [self fill:CGRectMake(fx - 26 * k, y, 52 * k, 5 * k) color:wood radius:0];
+            [self fill:CGRectMake(fx - 40 * k, top, 80 * k, 8 * k) color:lit radius:0];
         }
 
-        [self drawSheet:sheet frame:frame ctx:ctx footX:fx footY:fy
-                 height:h flip:flip tint:tint alpha:1.0];
+        [self stand:sheet frame:frame footX:fx footY:fy height:h
+               flip:(en->facing > 0) != drawnFacingRight flash:en->hit_flash > 2 alpha:alpha];
+    }
+}
 
-        if (!sheet.valid) {
-            [[UIColor colorWithRed:0.84 green:0.22 blue:0.20 alpha:1.0] setFill];
-            CGContextFillRect(ctx, CGRectMake(fx - 24 * k, fy - h, 48 * k, h));
-        }
+- (void)drawItems:(ms_game_state_t *)st scale:(CGFloat)k {
+    for (int i = 0; i < MS_MAX_HOSTAGES; ++i) {
+        ms_hostage_t *h = &st->hostages[i];
+        if (!h->active) continue;
+        NSInteger frame = h->rescued == 0 ? 0 : (h->rescued <= 60 ? 1 : 2);
+        CGFloat bob = (frame == 2 && (h->rescued / 6) % 2) ? 4 * k : 0;
+        [self stand:_shHostage frame:frame footX:(h->x - st->camera_x) * k footY:MS_GROUND_Y * k - bob
+             height:66 * k flip:frame == 2 flash:NO alpha:1];
+    }
+    for (int i = 0; i < MS_MAX_ITEMS; ++i) {
+        ms_item_t *it = &st->items[i];
+        if (!it->active) continue;
+        CGFloat bob = sinf(it->timer * 0.1f) * 3 * k;
+        [self stand:_shItems frame:it->kind footX:(it->x - st->camera_x) * k footY:it->y * k - 4 * k + bob
+             height:44 * k flip:NO flash:NO alpha:1];
     }
 }
 
 #pragma mark - 탄환·이펙트
 
-- (void)drawBullets:(CGContextRef)ctx state:(ms_game_state_t *)st scale:(CGFloat)k {
+- (void)drawBullets:(ms_game_state_t *)st scale:(CGFloat)k {
+    if (!_shBullets.valid) return;
     for (int i = 0; i < MS_MAX_BULLETS; ++i) {
         ms_bullet_t *b = &st->bullets[i];
         if (!b->active) continue;
-        CGFloat bx = (b->x - st->camera_x) * k;
-        CGFloat by = b->y * k;
-
-        NSInteger frame = b->is_grenade ? 2 : (b->from_player ? 0 : 1);
-        CGFloat h = (b->is_grenade ? 22.0 : 16.0) * k;
-
-        if (_shBullets.valid) {
-            CGFloat aspect = _shBullets.frameWidth / MAX(1.0, _shBullets.frameHeight);
-            CGFloat w = h * aspect;
-            CGRect dest = CGRectMake(bx - w * 0.5, by - h * 0.5, w, h);
-            CGContextSaveGState(ctx);
-            // 날아가는 방향으로 돌려 그린다
-            CGFloat ang = atan2f(b->vy, b->vx);
-            CGContextTranslateCTM(ctx, bx, by);
-            CGContextRotateCTM(ctx, ang);
-            CGContextTranslateCTM(ctx, -bx, -by);
-            MSDrawSpriteFrame(ctx, _shBullets, frame, dest, NO, nil, 1.0);
-            CGContextRestoreGState(ctx);
-        } else {
-            [[UIColor colorWithRed:1.0 green:0.82 blue:0.12 alpha:1.0] setFill];
-            CGContextFillEllipseInRect(ctx, CGRectMake(bx - 5 * k, by - 5 * k, 10 * k, 10 * k));
-        }
+        NSInteger frame = b->is_grenade ? 2 : (b->is_rocket ? 3 : (b->from_player ? 0 : 1));
+        CGFloat h = (b->is_grenade ? 26.0 : (b->is_rocket ? 34.0 : 22.0)) * k;
+        CGFloat w = h * _shBullets.frameWidth / MAX(1.0, _shBullets.frameHeight);
+        // 탄 그림은 오른쪽 위 45도를 보고 있다. 그만큼 더 돌려야 날아가는 쪽을 향한다.
+        CGFloat angle = b->is_grenade ? b->ttl_frames * -0.25 : atan2f(b->vy, b->vx) + M_PI_4;
+        [self put:_shBullets.image sheet:_shBullets frame:frame
+             rect:CGRectMake((b->x - st->camera_x) * k - w / 2, b->y * k - h / 2, w, h)
+             flip:NO angle:angle alpha:1];
     }
 }
 
-- (void)drawEffects:(CGContextRef)ctx state:(ms_game_state_t *)st scale:(CGFloat)k {
+- (void)drawEffects:(ms_game_state_t *)st scale:(CGFloat)k {
     for (int i = 0; i < MS_MAX_EFFECTS; ++i) {
         ms_effect_t *fx = &st->effects[i];
         if (!fx->active) continue;
@@ -403,111 +505,110 @@ static const CGFloat kGroundScreenRatio = 0.78;
             case MS_FX_MUZZLE:    sheet = _shMuzzle;    base = 42.0; break;
             default: break;
         }
-        if (!sheet.valid) continue;
-        CGFloat h = base * fx->scale * k;
-        CGFloat cx = (fx->x - st->camera_x) * k;
-        CGFloat cy = fx->y * k;
-        CGFloat aspect = sheet.frameWidth / MAX(1.0, sheet.frameHeight);
-        CGRect dest = CGRectMake(cx - h * aspect * 0.5, cy - h * 0.5, h * aspect, h);
-        MSDrawSpriteFrame(ctx, sheet, fx->frame, dest, NO, nil, 1.0);
+        CGFloat h = base * fx->scale * k, w = h * sheet.frameWidth / MAX(1.0, sheet.frameHeight);
+        [self put:sheet frame:fx->frame
+             rect:CGRectMake((fx->x - st->camera_x) * k - w / 2, fx->y * k - h / 2, w, h)];
     }
-
-    // 불똥
-    for (int i = 0; i < MS_MAX_PARTICLES; ++i) {
+    for (int i = 0; i < MS_MAX_PARTICLES; ++i) {   // 불똥
         ms_particle_t *pt = &st->particles[i];
         if (!pt->active) continue;
-        CGFloat a = MIN(1.0, pt->life / 12.0);
-        [[UIColor colorWithRed:1.0 green:0.75 blue:0.2 alpha:a] setFill];
-        CGContextFillRect(ctx, CGRectMake((pt->x - st->camera_x) * k, pt->y * k, 5 * k, 5 * k));
+        uint32_t c = pt->color_argb;
+        UIColor *color = [UIColor colorWithRed:((c >> 16) & 255) / 255.0 green:((c >> 8) & 255) / 255.0
+                                          blue:(c & 255) / 255.0 alpha:MIN(1.0, pt->life / 12.0)];
+        [self fill:CGRectMake((pt->x - st->camera_x) * k, pt->y * k, 5 * k, 5 * k) color:color radius:0];
     }
 }
 
 #pragma mark - HUD
 
-/// 숫자를 도트 폰트로 찍는다. 오른쪽 끝 기준.
-- (CGFloat)drawNumber:(int)value ctx:(CGContextRef)ctx rightX:(CGFloat)rightX
-                topY:(CGFloat)topY height:(CGFloat)h {
-    if (!_shDigits.valid) return rightX;
-    CGFloat dw = h * (_shDigits.frameWidth / MAX(1.0, _shDigits.frameHeight));
+- (CGFloat)number:(int)value x:(CGFloat)x y:(CGFloat)y height:(CGFloat)h alignRight:(BOOL)right {
+    if (!_shDigits.valid) return x;
     char buf[16];
-    snprintf(buf, sizeof(buf), "%d", MAX(0, value));
-    NSInteger n = (NSInteger)strlen(buf);
-    CGFloat x = rightX - dw * n;
-    for (NSInteger i = 0; i < n; i++) {
-        NSInteger d = buf[i] - '0';
-        MSDrawSpriteFrame(ctx, _shDigits, d, CGRectMake(x + dw * i, topY, dw, h), NO, nil, 1.0);
-    }
+    int n = snprintf(buf, sizeof(buf), "%d", MAX(0, value));
+    CGFloat dw = h * _shDigits.frameWidth / MAX(1.0, _shDigits.frameHeight);
+    if (right) x -= dw * n;
+    for (int i = 0; i < n; i++, x += dw) [self put:_shDigits frame:buf[i] - '0' rect:CGRectMake(x, y, dw, h)];
     return x;
 }
 
-- (void)drawHUD:(CGContextRef)ctx state:(ms_game_state_t *)st rect:(CGRect)rect {
-    CGFloat uiScale = MAX(1.0, rect.size.height / 1080.0) * ((CGFloat)st->switches.ui_scale_percent / 150.0);
-    CGFloat h = 46.0 * uiScale;
-    CGFloat pad = 34.0 * uiScale;
-    CGFloat y = pad;
+- (CGFloat)icon:(MSSpriteSheet *)sheet frame:(NSInteger)frame value:(int)value x:(CGFloat)x y:(CGFloat)y height:(CGFloat)h {
+    CGFloat w = h * sheet.frameWidth / MAX(1.0, sheet.frameHeight);
+    [self put:sheet frame:frame rect:CGRectMake(x, y, w, h)];
+    return [self number:value x:x + w + 8 y:y height:h alignRight:NO] + h * 0.8;
+}
+
+- (void)drawHUD:(ms_game_state_t *)st {
+    CGSize sz = self.bounds.size;
+    CGFloat ui = MAX(1.0, sz.height / 1080.0) * st->switches.ui_scale_percent / 150.0;
+    CGFloat h = 50.0 * ui, y = 34.0 * ui;
+    CGFloat left = MAX(80.0, self.safeAreaInsets.left), right = sz.width - MAX(80.0, self.safeAreaInsets.right);
 
     // 반투명 띠 — 밝은 하늘 위에서도 숫자가 읽히도록
-    CGContextSetFillColorWithColor(ctx, [UIColor colorWithWhite:0.0 alpha:0.42].CGColor);
-    CGContextFillRect(ctx, CGRectMake(0, 0, rect.size.width, h + pad * 1.7));
+    [self fill:CGRectMake(0, 0, sz.width, h + y * 1.6) color:[UIColor colorWithWhite:0 alpha:0.42] radius:0];
 
-    CGFloat x = pad;
-    CGFloat iconH = h;
-    CGFloat iconW = _shIcons.valid ? iconH * (_shIcons.frameWidth / MAX(1.0, _shIcons.frameHeight)) : iconH;
+    CGFloat x = [self icon:_shIcons frame:0 value:st->player.hp x:left y:y height:h];
+    x = [self icon:_shIcons frame:1 value:st->player.grenade_count x:x y:y height:h];
+    if (st->player.in_slug)
+        x = [self icon:_shIcons frame:4 value:st->player.slug_hp x:x y:y height:h];
+    else if (st->player.weapon != MS_WEAPON_RIFLE)
+        x = [self icon:_shItems frame:st->player.weapon == MS_WEAPON_ROCKET ? MS_ITEM_ROCKET : MS_ITEM_MACHINEGUN
+                 value:st->player.ammo x:x y:y height:h];
+    if (st->rescued_count > 0) [self icon:_shHostage frame:1 value:st->rescued_count x:x y:y height:h];
+    [self number:st->score x:right y:y height:h alignRight:YES];
 
-    // 체력
-    if (_shIcons.valid) MSDrawSpriteFrame(ctx, _shIcons, 0, CGRectMake(x, y, iconW, iconH), NO, nil, 1.0);
-    x += iconW + 6 * uiScale;
-    x = [self drawNumber:st->player.hp ctx:ctx rightX:x + h * 1.4 topY:y height:h] + h * 1.4 + pad * 0.7;
-
-    // 수류탄
-    if (_shIcons.valid) MSDrawSpriteFrame(ctx, _shIcons, 1, CGRectMake(x, y, iconW, iconH), NO, nil, 1.0);
-    x += iconW + 6 * uiScale;
-    x = [self drawNumber:st->player.grenade_count ctx:ctx rightX:x + h * 1.4 topY:y height:h] + h * 1.4 + pad * 0.7;
-
-    // 장갑차 내구도 (탑승 중일 때만)
-    if (st->player.in_slug) {
-        if (_shIcons.valid) MSDrawSpriteFrame(ctx, _shIcons, 2, CGRectMake(x, y, iconW, iconH), NO, nil, 1.0);
-        x += iconW + 6 * uiScale;
-        x = [self drawNumber:st->player.slug_hp ctx:ctx rightX:x + h * 1.4 topY:y height:h] + h * 1.4 + pad * 0.7;
-    }
-
-    // 점수는 오른쪽 끝
-    [self drawNumber:st->score ctx:ctx rightX:rect.size.width - pad topY:y height:h];
-
-    if (st->paused || st->game_over) {
-        NSString *msg = st->game_over ? @"GAME OVER" : @"PAUSED";
-        UIFont *f = [UIFont monospacedSystemFontOfSize:72.0 * uiScale weight:UIFontWeightHeavy];
-        NSDictionary *attrs = @{ NSFontAttributeName: f,
-                                 NSForegroundColorAttributeName: [UIColor whiteColor],
-                                 NSStrokeColorAttributeName: [UIColor blackColor],
-                                 NSStrokeWidthAttributeName: @(-5.0) };
-        CGSize sz = [msg sizeWithAttributes:attrs];
-        [msg drawAtPoint:CGPointMake((rect.size.width - sz.width) * 0.5,
-                                     (rect.size.height - sz.height) * 0.42)
-          withAttributes:attrs];
+    for (int i = 0; st->boss_fight && i < MS_MAX_ENEMIES; ++i) {   // 보스 체력
+        ms_enemy_t *en = &st->enemies[i];
+        if (!en->active || en->kind < MS_ENEMY_BOSS_TANK) continue;
+        CGFloat w = sz.width * 0.4, bx = (sz.width - w) / 2, by = h + y * 1.6 + 18;
+        [self fill:CGRectMake(bx - 4, by - 4, w + 8, 26) color:[UIColor colorWithWhite:0 alpha:0.7] radius:4];
+        [self fill:CGRectMake(bx, by, w * MAX(0, en->hp) / MAX(1, en->max_hp), 18)
+             color:[UIColor colorWithRed:0.93 green:0.25 blue:0.16 alpha:1] radius:2];
     }
 }
 
-#pragma mark - 그리기
-
-- (void)drawRect:(CGRect)rect {
-    ms_game_state_t *st = self.gameState;
-    if (!st || !st->initialized) return;
-    CGContextRef ctx = UIGraphicsGetCurrentContext();
-    if (!ctx) {
-        [MSLog throttled:MSLogCatRender key:@"no-ctx" fmt:@"그리기 컨텍스트를 얻지 못했다"];
-        return;
+- (void)updateMessage:(ms_game_state_t *)st {
+    NSString *title = nil, *sub = @"";
+    if (st->game_over) {
+        title = @"GAME OVER";
+        sub = [NSString stringWithFormat:@"점수 %d · 최고 %d\n%@", st->score, st->best_score,
+               st->state_timer >= MS_RETRY_DELAY ? @"발사 버튼을 누르면 다시 시작합니다" : @""];
+    } else if (st->paused) {
+        title = @"PAUSED";
+        sub = @"재생/일시정지 버튼을 누르면 이어서 합니다\n메뉴 버튼을 누르면 나갑니다";
+    } else if (st->stage_clear) {
+        title = [NSString stringWithFormat:@"MISSION %d COMPLETE", st->stage_index];
+        sub = [NSString stringWithFormat:@"구한 포로 %d명 · 점수 %d", st->rescued_count, st->score];
+    } else if (st->tick_count < 150) {
+        title = [NSString stringWithFormat:@"MISSION %d", st->stage_index];
+        if (st->stage_index == 1) sub = @"리모컨: 좌우 이동 · 위 점프 · 가운데 발사 · 아래 수류탄\n재생/일시정지를 길게 누르면 장갑차";
     }
+    BOOL show = title != nil;
+    if (_title.hidden == show) _title.hidden = _subtitle.hidden = !show;
+    if (show && ![_title.text isEqualToString:title]) _title.text = title;
+    if (show && ![_subtitle.text isEqualToString:sub]) _subtitle.text = sub;
+}
+
+#pragma mark - 프레임
+
+- (void)renderFrame {
+    ms_game_state_t *st = self.gameState;
+    if (!st || !st->initialized || self.bounds.size.height <= 0) return;
     [self loadSheetsIfNeeded];
+    CGFloat k = [self worldScale];
 
-    CGFloat k = [self worldScaleForRect:rect];
-
-    [self drawBackground:ctx rect:rect scale:k camera:st->camera_x];
-    [self drawEnemies:ctx state:st scale:k];
-    [self drawPlayer:ctx state:st scale:k];
-    [self drawBullets:ctx state:st scale:k];
-    [self drawEffects:ctx state:st scale:k];
-    [self drawHUD:ctx state:st rect:rect];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _used = 0;
+    [self drawBackground:k camera:st->camera_x];
+    [self drawEnemies:st scale:k];
+    [self drawItems:st scale:k];
+    [self drawPlayer:st scale:k];
+    [self drawBullets:st scale:k];
+    [self drawEffects:st scale:k];
+    [self drawHUD:st];
+    for (NSUInteger i = _used; i < _pool.count && !_pool[i].hidden; i++) _pool[i].hidden = YES;
+    [self updateMessage:st];
+    [CATransaction commit];
 }
 
 @end

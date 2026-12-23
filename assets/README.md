@@ -16,3 +16,6 @@
 다시 만들거나 추가할 때:
 
     python3 tools/art_import.py <생성한_PNG_폴더> --out assets
+
+0.5.0 에서 칸 경계가 몸을 지나거나 배경과 함께 지워진 시트를 `tools/art_repair.py` 로 고쳤다.
+입력은 0.4.0(78ccd92)의 `assets/` 이다. 소리는 `tools/make_sfx.py` 가 파형을 합성해 만든다.
