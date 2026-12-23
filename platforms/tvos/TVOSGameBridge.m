@@ -235,16 +235,28 @@ static const NSTimeInterval kLongPress = 0.45;
             }
             return YES;
         case UIPressTypeMenu: {
-            // 놀이 중에는 일시정지, 멈춘 상태에서는 시스템에 맡겨 앱을 나간다.
+            // 놀이 중에는 일시정지, 멈춘 상태에서는 앱을 나간다.
             ms_game_state_t *st = self.gameState;
             if (down) {
                 _menuTaken = st && !st->paused && !st->game_over;
                 if (_menuTaken) _latched |= MS_INPUT_PAUSE;
+            } else if (!_menuTaken) {
+                [self leaveApp];
             }
-            return _menuTaken;
+            return YES;
         }
         default: return NO;
     }
+}
+
+/// 홈으로 나간다. GCEventViewController 안에서는 메뉴 버튼을 상위로 넘겨도 시스템이 앱을 닫지 않아
+/// 직접 부른다. 공개 API 가 아니므로 TrollStore 설치용으로만 쓴다.
+- (void)leaveApp {
+    [self savePreferencesToDefaults];
+    UIApplication *app = [UIApplication sharedApplication];
+    SEL suspend = NSSelectorFromString(@"suspend");
+    [MSLog info:MSLogCatApp fmt:@"메뉴 버튼으로 나가기 가능=%d", [app respondsToSelector:suspend]];
+    if ([app respondsToSelector:suspend]) ((void (*)(id, SEL))[app methodForSelector:suspend])(app, suspend);
 }
 
 - (NSSet<UIPress *> *)unhandled:(NSSet<UIPress *> *)presses down:(BOOL)down {

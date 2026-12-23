@@ -8,6 +8,7 @@
 #define MS_SLUG_SPEED      220.0f
 #define MS_JUMP_VELOCITY   -720.0f
 #define MS_BULLET_SPEED    860.0f
+#define MS_INVULN_TICKS    75     /* 맞은 뒤 다시 맞지 않는 시간 */
 #define MS_GRENADE_RADIUS  95.0f
 #define MS_MEM_BUDGET_WARN (1500ULL * 1024ULL * 1024ULL)
 
@@ -604,7 +605,7 @@ void ms_game_step(ms_game_state_t *st, uint32_t input_mask, float dt_sec) {
                 aabb_overlap(b->x - 6.0f, b->y - 6.0f, 12.0f, 12.0f,
                              p->x, p->y - p->h, p->w, p->h)) {
                 b->active = false;
-                p->invuln_frames = 45;
+                p->invuln_frames = MS_INVULN_TICKS;
                 st->sfx_events |= MS_SFX_HIT;
                 if (p->in_slug) {
                     p->slug_hp -= b->damage;
@@ -685,7 +686,7 @@ void ms_game_step(ms_game_state_t *st, uint32_t input_mask, float dt_sec) {
         int next;
         if (st->game_over)            next = MS_ANIM_DEAD;
         else if (p->muzzle_timer > 0) next = p->fired_up ? MS_ANIM_FIRE_UP : MS_ANIM_FIRE;
-        else if (p->invuln_frames > 38) next = MS_ANIM_HIT;
+        else if (p->invuln_frames > MS_INVULN_TICKS - 7) next = MS_ANIM_HIT;
         else if (!p->on_ground)       next = (p->vy < 0.0f) ? MS_ANIM_JUMP : MS_ANIM_FALL;
         else if (p->vx != 0.0f)       next = MS_ANIM_RUN;
         else                          next = MS_ANIM_IDLE;
