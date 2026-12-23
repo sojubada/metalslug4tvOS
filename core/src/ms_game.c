@@ -8,6 +8,7 @@
 #define MS_SLUG_SPEED      220.0f
 #define MS_JUMP_VELOCITY   -720.0f
 #define MS_BULLET_SPEED    860.0f
+#define MS_START_GRACE     150    /* 스테이지 시작 문구가 떠 있는 동안 적이 쏘지 않는다 */
 #define MS_INVULN_TICKS    75     /* 맞은 뒤 다시 맞지 않는 시간 */
 #define MS_GRENADE_RADIUS  95.0f
 #define MS_MEM_BUDGET_WARN (1500ULL * 1024ULL * 1024ULL)
@@ -626,6 +627,13 @@ void ms_game_step(ms_game_state_t *st, uint32_t input_mask, float dt_sec) {
         }
     }
 
+    /* 한꺼번에 날아오는 적 탄 수를 묶는다. 뒤 스테이지로 갈수록 는다. 시작 직후에는 쏘지 않는다 */
+    int shots = 0, max_shots = 1 + st->stage_index;
+    if (max_shots > 6) max_shots = 6;
+    for (int i = 0; i < MS_MAX_BULLETS; ++i)
+        if (st->bullets[i].active && !st->bullets[i].from_player) shots++;
+    bool hold_fire = st->tick_count < MS_START_GRACE;
+
     for (int i = 0; i < MS_MAX_ENEMIES; ++i) {
         ms_enemy_t *en = &st->enemies[i];
         if (!en->active) continue;
@@ -668,8 +676,9 @@ void ms_game_step(ms_game_state_t *st, uint32_t input_mask, float dt_sec) {
         bool on_screen = en->x + 24.0f > st->camera_x && en->x + 24.0f < st->camera_x + st->view_width;
         /* 화면 밖에서는 쏘지 않는다. 전차·헬기는 앞쪽으로만 쏜다 */
         bool can_aim = en->vx == 0.0f || on_foot || to_player * (float)en->facing > 0.0f;
-        if (en->ai_timer <= 0 && on_screen && can_aim && !st->stage_clear && !st->game_over) {
-            en->ai_timer = (en->kind == MS_ENEMY_TANK || en->kind == MS_ENEMY_HELI) ? 110 : 90;
+        if (en->ai_timer <= 0 && !hold_fire && (shots < max_shots || is_boss(en)) && on_screen && can_aim && !st->stage_clear && !st->game_over) {
+            en->ai_timer = (en->kind == MS_ENEMY_TANK || en->kind == MS_ENEMY_HELI) ? 150 : 130;
+            shots++;
             float dx = (p->x + p->w * 0.5f) - (en->x + 24.0f);
             float dy = (p->y - p->h * 0.5f) - (en->y - 28.0f);
             float dist = sqrtf(dx * dx + dy * dy);

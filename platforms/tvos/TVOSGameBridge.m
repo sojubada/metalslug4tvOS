@@ -186,6 +186,7 @@ static const NSTimeInterval kLongPress = 0.45;
         GCMicroGamepad *mg = ctrl.microGamepad;   // Siri Remote 의 터치면
         if (mg) {
             mg.reportsAbsoluteDpadValues = YES;
+            if (mg.buttonA.isPressed) mask |= MS_INPUT_FIRE;   // 게임패드와 함께 쓸 때도 가운데 버튼이 먹게
             float x = mg.dpad.xAxis.value, y = mg.dpad.yAxis.value;
             if (x < -0.35f) mask |= MS_INPUT_LEFT;
             if (x >  0.35f) mask |= MS_INPUT_RIGHT;
@@ -249,8 +250,8 @@ static const NSTimeInterval kLongPress = 0.45;
     }
 }
 
-/// 홈으로 나간다. GCEventViewController 안에서는 메뉴 버튼을 상위로 넘겨도 시스템이 앱을 닫지 않아
-/// 직접 부른다. 공개 API 가 아니므로 TrollStore 설치용으로만 쓴다.
+/// 홈으로 나간다. 게임패드 방식(controllerUserInteractionEnabled=NO)에서는 메뉴 버튼을 상위로 넘겨도
+/// 시스템이 앱을 닫지 않아 직접 부른다. 공개 API 가 아니므로 TrollStore 설치용으로만 쓴다.
 - (void)leaveApp {
     [self savePreferencesToDefaults];
     UIApplication *app = [UIApplication sharedApplication];
@@ -432,7 +433,7 @@ static const NSTimeInterval kLongPress = 0.45;
             case MS_ENEMY_BOSS_TANK:   sheet = _shBossTank;   h = 150.0 * k; drawnFacingRight = NO; break;
             case MS_ENEMY_BOSS_CANNON: sheet = _shBossCannon; h = 150.0 * k; drawnFacingRight = NO; break;
             case MS_ENEMY_BUNKER_GUARD: sheet = _shGrenadier; frame = (en->ai_timer < 12) ? 2 : (en->ai_timer < 26 ? 1 : 0); break;
-            case MS_ENEMY_TOWER_GUARD:  sheet = _shEnemyAttack; frame = (en->ai_timer > 80) ? 1 : 0; break;
+            case MS_ENEMY_TOWER_GUARD:  sheet = _shEnemyAttack; frame = (en->ai_timer > 120) ? 1 : 0; break;
             case MS_ENEMY_PARATROOPER:
                 if (en->vy > 0.0f) { sheet = _shPara; h = 100.0 * k; }
                 else frame = (en->anim_timer / 6) % 4;
